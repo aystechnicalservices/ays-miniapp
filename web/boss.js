@@ -180,8 +180,9 @@ function renderItem(item) {
   const assigned = [...(selectedAssignees.get(item.id) || [])];
   const assignBtn = document.createElement("button");
   assignBtn.type = "button";
-  assignBtn.className = "rename-btn";
-  assignBtn.textContent = assigned.length ? "Assign ✓" : "Assign";
+  // Same size as the × button; tinted once someone is picked.
+  assignBtn.className = "media-icon assign-icon" + (assigned.length ? " on" : "");
+  assignBtn.textContent = "👤";
   assignBtn.setAttribute("aria-label", "Choose who does this task");
   assignBtn.addEventListener("click", (e) => {
     e.stopPropagation();
