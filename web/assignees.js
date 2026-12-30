@@ -2,7 +2,12 @@
 // on the left of a task for the worker(s) it's assigned to.
 const ASSIGNEE_COLORS = ["#2f7de1", "#e07b2f", "#2fa36b", "#a04fd6", "#d6455d", "#3aa6b0"];
 
+// Fixed colours for the regular crew so nobody shares one; anyone else
+// added later gets a colour picked from their name.
+const FIXED_COLORS = { Selvan: "#2fa36b", Ayush: "#2f7de1", Yadvinder: "#e07b2f" };
+
 function assigneeColor(name) {
+  if (FIXED_COLORS[name]) return FIXED_COLORS[name];
   let h = 0;
   for (const ch of name) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
   return ASSIGNEE_COLORS[h % ASSIGNEE_COLORS.length];
