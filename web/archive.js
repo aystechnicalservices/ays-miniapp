@@ -222,6 +222,9 @@ function renderHistoryItem(item) {
   box.textContent = item.done ? "✓" : "";
   row.appendChild(box);
 
+  const bubbles = renderAssignees(item.assignees);
+  if (bubbles) row.appendChild(bubbles);
+
   const body = document.createElement("div");
   body.className = "item-body";
   const text = document.createElement("div");

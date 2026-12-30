@@ -13,9 +13,10 @@ Model:
   sent_at, since a boss can send tomorrow's plan tonight).
 - plan_items: a generation's assembled checklist — references library_items
   by id, tagged with the plan generation (plan_id) it belongs to, plus an
-  optional per-occurrence `note` (e.g. "assigned to Yadvinder, budget 2
-  hours") that's specific to this one send and never touches the reusable
-  library_items.text. Sending a new plan does NOT delete old
+  optional per-occurrence `assignees` (comma-separated worker names, e.g.
+  "Selvan,Ayush") that's specific to this one send and never touches the
+  reusable library_items.text. The older free-text `note` column is kept
+  only so past plans in the archive still show what was written. Sending a new plan does NOT delete old
   plan_items/item_state: those stay in the database as the archive for
   past days. Every plan dated today or later (plan_date >= today) stays
   fully live and editable by its own plan_id — not just the most recent
@@ -195,6 +196,8 @@ def init_db() -> None:
         )
         if not _has_column(conn, "plan_items", "note"):
             conn.execute("ALTER TABLE plan_items ADD COLUMN note TEXT")
+        if not _has_column(conn, "plan_items", "assignees"):
+            conn.execute("ALTER TABLE plan_items ADD COLUMN assignees TEXT")
         conn.execute(
             """
             CREATE TABLE IF NOT EXISTS item_state (
@@ -220,15 +223,24 @@ def init_db() -> None:
                 )
 
 
-def _replace_plan(conn, library_item_ids: list[int], plan_date: str, notes: dict) -> int:
+def _join_assignees(names) -> str | None:
+    names = [n for n in (names or []) if n]
+    return ",".join(names) if names else None
+
+
+def _split_assignees(value) -> list[str]:
+    return [n for n in (value or "").split(",") if n]
+
+
+def _replace_plan(conn, library_item_ids: list[int], plan_date: str, assignees: dict) -> int:
     cur = conn.execute(
         "INSERT INTO plans (sent_at, plan_date) VALUES (?, ?)", (_now(), plan_date)
     )
     plan_id = cur.lastrowid
     for i, library_item_id in enumerate(library_item_ids):
         item_cur = conn.execute(
-            "INSERT INTO plan_items (plan_id, library_item_id, sort_order, note) VALUES (?, ?, ?, ?)",
-            (plan_id, library_item_id, i, notes.get(library_item_id)),
+            "INSERT INTO plan_items (plan_id, library_item_id, sort_order, assignees) VALUES (?, ?, ?, ?)",
+            (plan_id, library_item_id, i, _join_assignees(assignees.get(library_item_id))),
         )
         conn.execute(
             "INSERT INTO item_state (item_id, done) VALUES (?, 0)",
@@ -237,18 +249,17 @@ def _replace_plan(conn, library_item_ids: list[int], plan_date: str, notes: dict
     return plan_id
 
 
-def send_plan(library_item_ids: list[int], plan_date: str, notes: dict = None) -> int:
+def send_plan(library_item_ids: list[int], plan_date: str, assignees: dict = None) -> int:
     """Starts a fresh plan generation labeled for plan_date (an ISO
     YYYY-MM-DD string — "today" or "tomorrow" at the time this is called).
-    notes is an optional {library_item_id: note} map for a per-occurrence
-    instruction on specific items (e.g. "assigned to Yadvinder, budget 2
-    hours") — never touches the reusable library_items.text. Returns the
+    assignees is an optional {library_item_id: [worker names]} map for this
+    send only — never touches the reusable library_items.text. Returns the
     new plan's id."""
     with get_conn() as conn:
-        return _replace_plan(conn, library_item_ids, plan_date, notes or {})
+        return _replace_plan(conn, library_item_ids, plan_date, assignees or {})
 
 
-def update_plan(plan_id: int, library_item_ids: list[int], notes: dict = None) -> None:
+def update_plan(plan_id: int, library_item_ids: list[int], assignees: dict = None) -> None:
     """Applies a new selection to plan_id in place — used when the boss
     re-sends targeting a date that already has a plan (today's or
     tomorrow's), so a tweak doesn't wipe the crew's progress. A finished
@@ -256,13 +267,13 @@ def update_plan(plan_id: int, library_item_ids: list[int], notes: dict = None) -
     its tick, photo and timestamp forever, even if deselected or deleted
     from the library entirely. An unfinished item not in the new selection
     is dropped outright. Anything newly selected that isn't already on the
-    plan is added as a fresh, unfinished entry, with a note if one was
-    given for it. An item that's already on the plan and stays selected
-    gets its note updated in place (regardless of done state — a note is
-    just an instruction, not tied to completion). This works on *any*
+    plan is added as a fresh, unfinished entry, with its assignees. An item
+    that's already on the plan and stays selected gets its assignees
+    updated in place (regardless of done state — who it's assigned to is
+    not tied to completion). This works on *any*
     plan, not just the most recent one — today's plan stays fully editable
     even after tomorrow's has been sent and become the newer generation."""
-    notes = notes or {}
+    assignees = assignees or {}
     with get_conn() as conn:
         existing = conn.execute(
             """
@@ -283,8 +294,8 @@ def update_plan(plan_id: int, library_item_ids: list[int], notes: dict = None) -
                 conn.execute("DELETE FROM plan_items WHERE id = ?", (row["id"],))
             elif row["library_item_id"] in selected:
                 conn.execute(
-                    "UPDATE plan_items SET note = ? WHERE id = ?",
-                    (notes.get(row["library_item_id"]), row["id"]),
+                    "UPDATE plan_items SET assignees = ? WHERE id = ?",
+                    (_join_assignees(assignees.get(row["library_item_id"])), row["id"]),
                 )
 
         next_sort_row = conn.execute(
@@ -296,8 +307,8 @@ def update_plan(plan_id: int, library_item_ids: list[int], notes: dict = None) -
             if library_item_id in existing_by_lib_id:
                 continue
             item_cur = conn.execute(
-                "INSERT INTO plan_items (plan_id, library_item_id, sort_order, note) VALUES (?, ?, ?, ?)",
-                (plan_id, library_item_id, next_sort, notes.get(library_item_id)),
+                "INSERT INTO plan_items (plan_id, library_item_id, sort_order, assignees) VALUES (?, ?, ?, ?)",
+                (plan_id, library_item_id, next_sort, _join_assignees(assignees.get(library_item_id))),
             )
             conn.execute(
                 "INSERT INTO item_state (item_id, done) VALUES (?, 0)",
@@ -345,17 +356,20 @@ def get_plan_id_for_item(item_id: int):
 
 
 def get_plan_selection(plan_id):
-    """[{"id": library_item_id, "note": note_or_None}, ...] currently on
+    """[{"id": library_item_id, "assignees": [names]}, ...] currently on
     plan_id, or [] if plan_id is None — used to restore the boss's
-    selection (and any notes) when re-opening a plan that's already been
-    sent."""
+    selection (and who each item is assigned to) when re-opening a plan
+    that's already been sent."""
     if plan_id is None:
         return []
     with get_conn() as conn:
         rows = conn.execute(
-            "SELECT library_item_id, note FROM plan_items WHERE plan_id = ?", (plan_id,)
+            "SELECT library_item_id, assignees FROM plan_items WHERE plan_id = ?", (plan_id,)
         ).fetchall()
-        return [{"id": r["library_item_id"], "note": r["note"]} for r in rows]
+        return [
+            {"id": r["library_item_id"], "assignees": _split_assignees(r["assignees"])}
+            for r in rows
+        ]
 
 
 def list_plans(today_iso: str):
@@ -396,6 +410,7 @@ def get_plan_items(plan_id: int):
             """
             SELECT plan_items.id, library_items.villa, library_items.section,
                    library_items.text, plan_items.sort_order, plan_items.note,
+                   plan_items.assignees,
                    item_state.done, item_state.user_name, item_state.done_at,
                    item_state.media_type, item_state.media_file_id
             FROM plan_items
@@ -414,6 +429,7 @@ def get_plan_items(plan_id: int):
             "section": r["section"],
             "text": r["text"],
             "note": r["note"],
+            "assignees": _split_assignees(r["assignees"]),
             "done": bool(r["done"]),
             "done_by": r["user_name"],
             "done_at": r["done_at"],

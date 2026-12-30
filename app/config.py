@@ -20,6 +20,10 @@ CREW_IDS = {
 }  # who gets the "Work Plan ..." notification when a plan is sent
 ALLOWED_IDS = BOSS_IDS | CREW_IDS  # only these Telegram IDs may use the bot/Mini App
 TIMEZONE = os.environ.get("TIMEZONE", "Asia/Dubai")
+# Names the boss can tick when assigning a plan item. Order here = order shown.
+WORKERS = [
+    w.strip() for w in os.environ.get("WORKERS", "Selvan,Ayush,Yadvinder").split(",") if w.strip()
+]
 PUBLIC_URL = os.environ.get("PUBLIC_URL", "").rstrip("/")
 HOST = os.environ.get("HOST", "0.0.0.0")
 PORT = int(os.environ.get("PORT", "8000"))

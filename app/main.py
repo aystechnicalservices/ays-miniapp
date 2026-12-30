@@ -359,7 +359,7 @@ class RenameItemRequest(BaseModel):
 class SendPlanRequest(BaseModel):
     init_data: str
     item_ids: List[int]
-    notes: Dict[str, str] = {}  # library_item_id (as string) -> per-send note
+    assignees: Dict[str, List[str]] = {}  # library_item_id (as string) -> worker names, this send only
     target: str = "today"  # "today" | "tomorrow" — which date this plan is for
 
 
@@ -371,6 +371,7 @@ def _boss_state(app: FastAPI):
     tomorrow_plan_id = db.get_plan_id_for_date(tomorrow_iso)
     return {
         "library": db.list_library(),
+        "workers": config.WORKERS,
         "today_date": _fmt_iso_date(today_iso),
         "tomorrow_date": _fmt_iso_date(tomorrow_iso),
         "today_plan_id": today_plan_id,
@@ -380,7 +381,7 @@ def _boss_state(app: FastAPI):
     }
 
 
-async def _fire_plan(app: FastAPI, item_ids: List[int], notes: dict, target: str) -> bool:
+async def _fire_plan(app: FastAPI, item_ids: List[int], assignees: dict, target: str) -> bool:
     """Sends or updates the plan for `target` ("today"/"tomorrow"). Returns
     True if this started a fresh generation (and notified everyone), False
     if it just updated the plan already live for that date in place (no
@@ -394,9 +395,9 @@ async def _fire_plan(app: FastAPI, item_ids: List[int], notes: dict, target: str
     target_iso = _tomorrow_iso(tz) if target == "tomorrow" else _today_iso(tz)
     existing_plan_id = db.get_plan_id_for_date(target_iso)
     if existing_plan_id is not None:
-        db.update_plan(existing_plan_id, item_ids, notes)
+        db.update_plan(existing_plan_id, item_ids, assignees)
         return False
-    plan_id = db.send_plan(item_ids, target_iso, notes)
+    plan_id = db.send_plan(item_ids, target_iso, assignees)
     date_str = _fmt_iso_date(target_iso)
     bot = app.state.bot_application.bot
     await bot_module.notify_crew(bot, date_str, plan_id)
@@ -451,15 +452,17 @@ async def api_boss_send_plan(req: SendPlanRequest, request: Request):
     # unusual choice but the boss's to make.
     _authenticate_boss(req.init_data)
     target = req.target if req.target in ("today", "tomorrow") else "today"
-    notes = {}
-    for key, note in req.notes.items():
-        note = note.strip()
-        if note:
+    allowed = set(config.WORKERS)
+    assignees = {}
+    for key, names in req.assignees.items():
+        # Keep the configured order and drop anything not on the list.
+        picked = [w for w in config.WORKERS if w in set(names) and w in allowed]
+        if picked:
             try:
-                notes[int(key)] = note
+                assignees[int(key)] = picked
             except ValueError:
                 continue
-    is_fresh = await _fire_plan(request.app, req.item_ids, notes, target)
+    is_fresh = await _fire_plan(request.app, req.item_ids, assignees, target)
     return {**_boss_state(request.app), "target": target, "is_fresh": is_fresh}
 
 

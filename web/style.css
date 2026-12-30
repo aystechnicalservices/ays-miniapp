@@ -485,3 +485,65 @@ h1 {
   cursor: pointer;
   z-index: 1001;
 }
+
+.assignee-col {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  align-items: flex-start;
+  margin-top: 1px;
+  max-width: 76px;
+}
+
+.assignee-bubble {
+  display: inline-block;
+  padding: 2px 7px;
+  border-radius: 999px;
+  color: #fff;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.4;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 76px;
+}
+
+.assign-panel {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.assign-chip {
+  padding: 6px 12px;
+  border-radius: 999px;
+  border: 1px solid var(--hint);
+  background: transparent;
+  color: var(--text);
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.assign-chip.on {
+  background: var(--button);
+  border-color: var(--button);
+  color: var(--button-text);
+  font-weight: 600;
+}
+
+.assignee-col.inline {
+  flex-direction: row;
+  flex-wrap: wrap;
+  max-width: none;
+  margin-top: 5px;
+}
+
+.item.assigning { flex-wrap: wrap; }
+
+.item > .assign-panel {
+  flex-basis: 100%;
+  margin: 4px 0 0 34px;
+}

@@ -21,7 +21,9 @@ const sendNowBtn = document.getElementById("send-now-btn");
 const initData = tg ? tg.initData : "";
 
 let selectedIds = new Set();
-let selectedNotes = new Map(); // library_item_id -> note text, for this send only
+let selectedAssignees = new Map(); // library_item_id -> Set of worker names, for this send only
+let workers = []; // names the boss can tick, from the server
+let openAssignId = null; // item whose worker tick-list is currently open
 let latestLibrary = [];
 let latestBossState = null;
 let selectedTarget = "today"; // "today" | "tomorrow" — which date we're editing
@@ -166,25 +168,27 @@ function renderItem(item) {
   text.className = "item-text";
   text.textContent = item.text;
   body.appendChild(text);
-  const note = selectedNotes.get(item.id);
-  if (note) {
-    const noteEl = document.createElement("div");
-    noteEl.className = "item-note";
-    noteEl.textContent = `📝 ${note}`;
-    body.appendChild(noteEl);
+  // The boss row already has three buttons, so names go under the text
+  // here instead of in a column on the left like the worker screen.
+  const bubbles = renderAssignees([...(selectedAssignees.get(item.id) || [])]);
+  if (bubbles) {
+    bubbles.classList.add("inline");
+    body.appendChild(bubbles);
   }
   row.appendChild(body);
 
-  const noteBtn = document.createElement("button");
-  noteBtn.type = "button";
-  noteBtn.className = "rename-btn";
-  noteBtn.textContent = note ? "Note ✓" : "Note";
-  noteBtn.setAttribute("aria-label", "Add a note for this send");
-  noteBtn.addEventListener("click", (e) => {
+  const assigned = [...(selectedAssignees.get(item.id) || [])];
+  const assignBtn = document.createElement("button");
+  assignBtn.type = "button";
+  assignBtn.className = "rename-btn";
+  assignBtn.textContent = assigned.length ? "Assign ✓" : "Assign";
+  assignBtn.setAttribute("aria-label", "Choose who does this task");
+  assignBtn.addEventListener("click", (e) => {
     e.stopPropagation();
-    editNote(item.id);
+    openAssignId = openAssignId === item.id ? null : item.id;
+    render(latestLibrary);
   });
-  row.appendChild(noteBtn);
+  row.appendChild(assignBtn);
 
   const renameBtn = document.createElement("button");
   renameBtn.type = "button";
@@ -208,24 +212,44 @@ function renderItem(item) {
   });
   row.appendChild(removeBtn);
 
+  if (openAssignId === item.id) {
+    row.classList.add("assigning");
+    row.appendChild(renderAssignPanel(item.id));
+  }
+
   row.addEventListener("click", () => toggleSelect(item.id));
 
   return row;
 }
 
-function editNote(itemId) {
-  const current = selectedNotes.get(itemId) || "";
-  const text = window.prompt(
-    "Note for this send only (e.g. \"assigned to Yadvinder, budget 2 hours\") — leave blank to remove:",
-    current
-  );
-  if (text === null) return;
-  const trimmed = text.trim();
-  if (trimmed) {
-    selectedNotes.set(itemId, trimmed);
-    selectedIds.add(itemId); // a note only matters if the item is actually being sent
+function renderAssignPanel(itemId) {
+  const panel = document.createElement("div");
+  panel.className = "assign-panel";
+  panel.addEventListener("click", (e) => e.stopPropagation());
+  const picked = selectedAssignees.get(itemId) || new Set();
+  for (const name of workers) {
+    const chip = document.createElement("button");
+    chip.type = "button";
+    chip.className = "assign-chip" + (picked.has(name) ? " on" : "");
+    chip.textContent = (picked.has(name) ? "✓ " : "") + name;
+    chip.addEventListener("click", (e) => {
+      e.stopPropagation();
+      toggleAssignee(itemId, name);
+    });
+    panel.appendChild(chip);
+  }
+  return panel;
+}
+
+function toggleAssignee(itemId, name) {
+  const picked = new Set(selectedAssignees.get(itemId) || []);
+  if (picked.has(name)) picked.delete(name);
+  else picked.add(name);
+  if (picked.size) {
+    selectedAssignees.set(itemId, picked);
+    selectedIds.add(itemId); // assigning only matters if the item is actually being sent
   } else {
-    selectedNotes.delete(itemId);
+    selectedAssignees.delete(itemId);
   }
   render(latestLibrary);
 }
@@ -255,18 +279,22 @@ function updateHeading() {
 function applySelectionForTarget(data, target) {
   const items = target === "tomorrow" ? data.tomorrow_active_items : data.today_active_items;
   selectedIds = new Set(items.map((i) => i.id));
-  selectedNotes = new Map(items.filter((i) => i.note).map((i) => [i.id, i.note]));
+  selectedAssignees = new Map(
+    items.filter((i) => i.assignees && i.assignees.length).map((i) => [i.id, new Set(i.assignees)])
+  );
+  openAssignId = null;
 }
 
 function applyBossState(data, resetSelection) {
   latestBossState = data;
+  workers = data.workers || [];
   if (resetSelection) {
     applySelectionForTarget(data, selectedTarget);
   } else {
     const validIds = new Set(data.library.map((i) => i.id));
     selectedIds = new Set([...selectedIds].filter((id) => validIds.has(id)));
-    for (const id of [...selectedNotes.keys()]) {
-      if (!selectedIds.has(id)) selectedNotes.delete(id);
+    for (const id of [...selectedAssignees.keys()]) {
+      if (!selectedIds.has(id)) selectedAssignees.delete(id);
     }
   }
   updateHeading();
@@ -397,11 +425,15 @@ async function sendPlan() {
   if (busy) return;
   busy = true;
   try {
-    const notes = Object.fromEntries([...selectedNotes].map(([id, note]) => [String(id), note]));
+    const assignees = Object.fromEntries(
+      [...selectedAssignees]
+        .filter(([id]) => selectedIds.has(id))
+        .map(([id, names]) => [String(id), [...names]])
+    );
     const res = await fetch("/api/boss/send-plan", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ init_data: initData, item_ids: [...selectedIds], notes, target: selectedTarget }),
+      body: JSON.stringify({ init_data: initData, item_ids: [...selectedIds], assignees, target: selectedTarget }),
     });
     if (!res.ok) {
       const body = await res.json().catch(() => ({}));
