@@ -153,9 +153,7 @@ host.
    plan (assigns verbally in v1). Fixed responsibility text shown.
 4. **Scheduling.** "Send this plan for tomorrow at 7am" instead of immediately.
    On Render, use a Cron Job.
-5. **Later (not v1):** in-app per-worker assignment; then AI features (Gemini via
-   backend: draft a plan, pool-chemical dosing from test results, summarize the
-   day). Front-end → backend → Gemini; key server-side only.
+5. **Later (not v1):** in-app per-worker assignment.
 
 ---
 
