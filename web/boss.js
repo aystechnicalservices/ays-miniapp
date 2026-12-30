@@ -317,7 +317,7 @@ aiAddForm.addEventListener("submit", async (e) => {
   const originalLabel = submitBtn.textContent;
   busy = true;
   submitBtn.disabled = true;
-  submitBtn.textContent = "Thinking... (up to 1 min)";
+  submitBtn.textContent = "Thinking...";
   try {
     const res = await fetch("/api/boss/library/ai-add", {
       method: "POST",
